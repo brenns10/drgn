@@ -598,6 +598,22 @@ class Program:
             the address is physical: ``(address, count, offset, physical)``. It
             should return the requested number of bytes as :class:`bytes` or
             another :ref:`buffer <python:binaryseq>` type.
+
+        .. warning::
+
+            Experimental proof of concept: if *read_fn* is a ctypes function
+            pointer, it is called directly as a C function, without acquiring
+            the GIL or doing ctypes argument conversions, with the signature::
+
+                struct drgn_error *read_fn(void *buf, uint64_t address,
+                                           size_t count, uint64_t offset,
+                                           void *arg, bool physical);
+
+            It must fill *buf* and return NULL on success or a libdrgn error
+            pointer on failure. *arg* is always NULL. The callback is retained
+            for the lifetime of the program. Its signature is not checked;
+            an incorrect signature can crash the process. The error layout
+            is private and version-dependent; this is not a stable ABI yet.
         """
         ...
 

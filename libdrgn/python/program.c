@@ -499,11 +499,47 @@ static PyObject *Program_add_memory_segment(Program *self, PyObject *args,
 		return NULL;
 	}
 
+	drgn_memory_read_fn c_read_fn = py_memory_read_fn;
+	void *read_arg = read_fn;
+	_cleanup_pydecref_ PyObject *ctypes = PyImport_ImportModule("ctypes");
+	if (!ctypes)
+		return NULL;
+	_cleanup_pydecref_ PyObject *cfuncptr =
+		PyObject_GetAttrString(ctypes, "_CFuncPtr");
+	if (!cfuncptr)
+		return NULL;
+	int is_cfuncptr = PyObject_IsInstance(read_fn, cfuncptr);
+	if (is_cfuncptr < 0)
+		return NULL;
+	if (is_cfuncptr) {
+		_cleanup_pydecref_ PyObject *void_p =
+			PyObject_GetAttrString(ctypes, "c_void_p");
+		if (!void_p)
+			return NULL;
+		_cleanup_pydecref_ PyObject *pointer =
+			PyObject_CallMethod(ctypes, "cast", "OO", read_fn, void_p);
+		if (!pointer)
+			return NULL;
+		_cleanup_pydecref_ PyObject *value =
+			PyObject_GetAttrString(pointer, "value");
+		if (!value)
+			return NULL;
+		if (value == Py_None) {
+			PyErr_SetString(PyExc_ValueError,
+					"read_fn must not be a NULL function pointer");
+			return NULL;
+		}
+		c_read_fn = (drgn_memory_read_fn)PyLong_AsVoidPtr(value);
+		if (PyErr_Occurred())
+			return NULL;
+		read_arg = NULL;
+	}
+	// Keep the callback (and its shared library or ctypes thunk) alive.
 	if (Program_hold_object(self, read_fn) == -1)
 		return NULL;
 	err = drgn_program_add_memory_segment(&self->prog, address.uvalue,
-					      size.uvalue, py_memory_read_fn,
-					      read_fn, physical);
+					      size.uvalue, c_read_fn,
+					      read_arg, physical);
 	if (err)
 		return set_drgn_error(err);
 	Py_RETURN_NONE;

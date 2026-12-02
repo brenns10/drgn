@@ -1,11 +1,13 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 # SPDX-License-Identifier: LGPL-2.1-or-later
 import ctypes
+import gc
 import itertools
 import os
 import sys
 import tempfile
 import unittest.mock
+import weakref
 
 from _drgn_util.elf import ET, PT
 from drgn import (
@@ -196,6 +198,47 @@ class TestProgram(TestCase):
 
 
 class TestMemory(TestCase):
+    def test_ctypes_memory_reader(self):
+        prototype = ctypes.CFUNCTYPE(
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_uint64,
+            ctypes.c_size_t,
+            ctypes.c_uint64,
+            ctypes.c_void_p,
+            ctypes.c_bool,
+        )
+        for physical in (False, True):
+            with self.subTest(physical=physical):
+                calls = []
+
+                @prototype
+                def reader(buf, address, count, offset, arg, physical):
+                    calls.append((address, count, offset, arg, physical))
+                    ctypes.memmove(buf, b"abcdefgh"[offset : offset + count], count)
+
+                # Calling through ctypes would run errcheck; the native path
+                # must bypass it entirely.
+                reader.errcheck = unittest.mock.Mock(
+                    side_effect=AssertionError("called through ctypes")
+                )
+                ref = weakref.ref(reader)
+                prog = Program(MOCK_PLATFORM)
+                prog.add_memory_segment(0xFFFF0000, 8, reader, physical=physical)
+                del reader
+                gc.collect()
+                self.assertIsNotNone(ref())
+                self.assertEqual(prog.read(0xFFFF0002, 3, physical=physical), b"cde")
+                self.assertEqual(calls, [(0xFFFF0002, 3, 2, None, physical)])
+                del prog
+                gc.collect()
+                self.assertIsNone(ref())
+
+    def test_ctypes_null_memory_reader(self):
+        prog = Program(MOCK_PLATFORM)
+        with self.assertRaisesRegex(ValueError, "NULL function pointer"):
+            prog.add_memory_segment(0, 8, ctypes.CFUNCTYPE(ctypes.c_void_p)())
+
     def test_simple_read(self):
         data = b"hello, world"
         prog = mock_program(segments=[MockMemorySegment(data, 0xFFFF0000, 0xA0)])
