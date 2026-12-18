@@ -1096,6 +1096,12 @@ drgn_ctf_find_object(const char *name, size_t name_len,
 		uint64_t addr;
 		struct drgn_symbol *sym = NULL;
 		err = drgn_program_find_symbol_by_name(info->prog, name, &sym);
+		// Symbol finder may return a custom lookup error (with code
+		// DRGN_ERROR_LOOKUP but != &drgn_not_found). Catch it and
+		// return &drgn_not_found, so the program object finding logic
+		// will continue to the next finder.
+		if (drgn_error_catch(&err, DRGN_ERROR_LOOKUP))
+			return &drgn_not_found;
 		if (err)
 			return err;
 		addr = sym->address;
